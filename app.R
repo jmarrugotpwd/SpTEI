@@ -9,6 +9,7 @@ library(DT)
 library(shinyBS)
 library(rsconnect)
 
+#GitConnections
 app_dir <- "data"
 source(file.path(app_dir, "directions.R"), local = TRUE)
 precomputed <- readRDS(file.path(app_dir, "precomputed_app_data.rds"))
@@ -23,6 +24,9 @@ available_species  <- precomputed$available_species
 obs                <- precomputed$obs
 huc_county_joined  <- precomputed$huc_county_joined
 huc12_poly         <- precomputed$huc12_poly
+flora              <- precomputed$flora
+
+habitat_extents <- file.path(app_dir, "habitat_extents.gpkg")
 
 # USER INTERFACE
 ui <- fluidPage(
@@ -51,13 +55,21 @@ ui <- fluidPage(
     color: #2F3E46;
   }
   /* --- HEADERS --- */
-  h3, h4 {
+  h3 {
     font-family: 'Merriweather', serif;
     color: #2E6F40;
     border-left: 5px solid #4F7942;
     padding-left: 10px;
     margin-top: 25px;
     margin-bottom: 15px;
+  }
+  h4 {
+    font-family: 'Merriweather', serif;
+    color: #2E6F40;
+    margin-top: 20px;
+    margin-bottom: 10px;
+    border-left: 3px solid #8FA98F;
+    padding-left: 8px;
   }
   /* --- TITLE PANEL --- */
   .title-panel {
@@ -181,8 +193,8 @@ ui <- fluidPage(
                      radioButtons(
                        "map_score_checkbox", "Map Display Metric:",
                        choices = c(
-                         "Habitat Score" = "Normalized_Habitat_Score",
-                         "Observation Score" = "Normalized_Observation_Score",
+                         "Habitat Score" = "Suitable_Habitat",
+                         "Observation Score" = "Observation_Count",
                          "Species Count" = "Species_count"
                        ),
                        inline = TRUE
@@ -236,6 +248,8 @@ ui <- fluidPage(
                      hr(),
                      h3("Species Data at Selected Location"),
                      uiOutput("selected_location_summary"),
+                     hr(),
+                     h4("SGCN Faunal Data"),
                      tags$details(
                        tags$summary("Click to view score definitions"),
                        tags$div(
@@ -251,13 +265,18 @@ ui <- fluidPage(
                          ),
                          tags$b("Observation Score (1–3):"),
                          tags$ul(
-                           tags$li("1 – None or poor‑quality observations"),
-                           tags$li("2 – Mid‑grade observations"),
-                           tags$li("3 – High‑quality observations")
+                           tags$li("1 – None or poor‑quality observations in HUC12"),
+                           tags$li("2 – Mid‑grade observations in HUC12"),
+                           tags$li("3 – High‑quality observations in HUC12")
                          )
                        )
                      ),
                      DTOutput("species_rank_table"),
+                     br(),
+                     h4("SGCN Floral Data"),
+                     tags$details(
+                       tags$summary("Floristic Index score ranges 0 - 5")),
+                     DT::DTOutput("flora_table"),
                      br(),
                      h3("Observed / Expected Species"),
                      div(
@@ -279,15 +298,15 @@ ui <- fluidPage(
                      style="margin-left:15px; font-size:14px; color:#444;",
                      tags$b("Habitat Score (0–5):"),
                      tags$ul(
-                       tags$li("4 – Decent potential habitat..."),
-                       tags$li("5 – Best potential habitat...")
+                       tags$li("4 – Decent potential habitat that can support at least one life stage"),
+                       tags$li("5 – Best potential habitat that supports most or all life stages")
                      )
                    )
                  ),
                  tableOutput("top_habitat_summary")
         ),
         tabPanel("Help",directions_ui("directions")),
-        tabPanel("Included Species", h3("Species Data Available in App"), DTOutput("all_species_table")
+        tabPanel("Available Species", h3("All Species Data Available in App"), DTOutput("all_species_table")
         )
       )  
     )    
@@ -298,7 +317,7 @@ ui <- fluidPage(
 server <- function(input, output, session) {
   directions_server("directions")
   #full species list
-  output$all_species_table <- DT::renderDT({display_tbl <- metadata_species %>% select(Taxa_Group, Scientific_Name, Common_Name, Habitat_Clade, Game_Status)
+  output$all_species_table <- DT::renderDT({display_tbl <- metadata_species %>% select(Taxa_Group, Scientific_Name, Common_Name, Habitat_Clade, Game_Status, Global_Rank, State_Rank)
     DT::datatable(display_tbl, filter = "top", options = list(pageLength = 25, scrollX = TRUE, autoWidth = TRUE))
   })
   # Core reactive values
@@ -307,6 +326,7 @@ server <- function(input, output, session) {
   selected_huc12 <- reactiveVal(NULL)
   selected_vegID <- reactiveVal(NULL)
   assessment_cache <- reactiveVal(NULL)
+  extent_cache <- reactiveVal(list())
   #Filter species based on category selections
   active_filter <- reactiveVal("none")
   #map display reactive
@@ -333,6 +353,28 @@ server <- function(input, output, session) {
       server = TRUE
     )
   }, ignoreInit = FALSE, once = TRUE)
+  #habitat extent helper
+  get_extent <- function(veg_id, huc12){
+    key <- paste0(veg_id, "_", huc12)
+    cache <- extent_cache()
+    if (!is.null(cache[[key]])) {
+      return(cache[[key]])
+    }
+    sql <- sprintf(
+      "
+    SELECT *
+    FROM habitat_extents
+    WHERE Veg_ID = '%s'
+    AND HUC12 = '%s'
+    ",
+      veg_id, huc12
+    )
+    extent <- sf::st_read(habitat_extents, query = sql, quiet = TRUE)
+    cache[[key]] <- extent
+    extent_cache(cache)
+    extent
+  }
+  
   #filter species list with group selection
   observeEvent(list(input$taxa_group, input$game_status, input$habitat_clade), {
     changed <- NULL
@@ -439,7 +481,7 @@ server <- function(input, output, session) {
     updateSelectInput(session, "game_status", selected = "All")
     updateSelectInput(session, "habitat_clade", selected = "All")
     # RESET DISPLAY OPTION (map score)
-    updateRadioButtons(session, "map_score_checkbox", selected="Normalized_SpTEI")
+    updateRadioButtons(session, "map_score_checkbox", selected="Species_count")
     # RESET THRESHOLDS
     updateSliderInput(session, "threshold", min = 0, max = 1, value = 0, step = 0.05)
     updateSliderInput(session, "acreage_threshold", min = 0, max = 1, value = 0)
@@ -447,6 +489,7 @@ server <- function(input, output, session) {
     leafletProxy("hotspot_map") %>%
       clearMarkers() %>%
       clearControls() %>%
+      clearGroup("SelectedExtent") %>%
       setView(lng = -99.5, lat = 31.5, zoom = 6)
     showNotification("Assessment reset.", type = "message", duration = 2)})
   #assessment calculations
@@ -480,27 +523,39 @@ server <- function(input, output, session) {
     HUC_w <- grep("_HUC_weighted$", names(scores), value=TRUE)
     scores <- scores %>%
       mutate(
-        Overall_Habitat_Score = rowSums(across(all_of(EMS_w)), na.rm = TRUE),
-        Normalized_Habitat_Score = Overall_Habitat_Score / length(assessment_species()),
-        Overall_Observation_Score = rowSums(across(all_of(HUC_w)), na.rm = TRUE),
-        Normalized_Observation_Score = Overall_Observation_Score / length(assessment_species()),
+        SpTEI_Total = round(SpTEI_Total, 0),
         Species_count = rowSums(!is.na(across(all_of(species_cols)))),
         Species_total = length(assessment_species()),
-        Species_coverage = Species_count / Species_total
-      )
+        Suitable_Habitat = rowSums(across(all_of(EMS_cols), ~ .x %in% c(3,4,5)),na.rm = TRUE),
+        Observation_Count = rowSums(across(all_of(HUC_cols), ~ .x %in% c(2,3))),
+        )
     max_possible <- length(assessment_species()) * 15
-    scores <- scores %>%
-      mutate(Normalized_SpTEI      = SpTEI_Total / max_possible)
+    scores <- scores %>% mutate(Normalized_SpTEI = SpTEI_Total / max_possible)
     scores %>%
       select(
         Veg_ID, HUC12,
-        SpTEI_Total, Normalized_SpTEI,
+        SpTEI_Total,
+        Normalized_SpTEI,
         Species_count, Species_total,
-        Overall_Habitat_Score, Normalized_Habitat_Score,
-        Overall_Observation_Score, Normalized_Observation_Score,
-        Species_coverage,
+        Suitable_Habitat,
+        Observation_Count,
         any_of(EMS_cols),       
         all_of(species_cols))
+  })
+  #Reusable county-filtered reactive
+  filtered_hotspot_data <- reactive({
+    dat <- hotspot_map_data()
+    if (!is.null(input$county_filter) &&
+        length(input$county_filter) > 0) {
+      dat <- dat %>%
+        filter(
+          purrr::map_lgl(
+            County_List,
+            ~ any(unlist(strsplit(.x, ",\\s*")) %in% input$county_filter)
+          )
+        )
+    }
+    dat
   })
   # JOIN SCORES TO LIGHTWEIGHT MAP POINTS
   hotspot_map_data <- reactive({
@@ -513,7 +568,8 @@ server <- function(input, output, session) {
     hotspot_points %>%
       left_join(ems_small, by = c("Veg_ID", "HUC12")) %>%
       left_join(scores,    by = c("Veg_ID", "HUC12")) %>%
-      left_join(huc_county_joined, by = "HUC12")
+      left_join(huc_county_joined, by = "HUC12") %>%
+      left_join(flora %>% select(Veg_ID, SGCN_Communities, SGCN_Species, FloristicIndex, Associations, Species), by = "Veg_ID")
   })
   # JOIN HOTSPOT SCORES TO COA EMS
   COA_EMS_joined <- reactive({
@@ -529,14 +585,11 @@ server <- function(input, output, session) {
         Habitat_Name,
         Acres,
         # HOTSPOT INFORMATION
-        Normalized_SpTEI,
+        SpTEI_Total,
         Species_count,
         Species_total,
-        Overall_Habitat_Score,
-        Normalized_Habitat_Score,
-        Overall_Observation_Score,
-        Normalized_Observation_Score,
-        Species_coverage,
+        Suitable_Habitat,
+        Observation_Count,
         # INDIVIDUAL SPECIES
         any_of(assessment_species()))})
   # SPECIES COUNT DISPLAY
@@ -554,6 +607,33 @@ server <- function(input, output, session) {
     selected_huc12(selected_huc)
     selected_vegID(selected_veg)
   })
+  #habitat extent click observer
+  observeEvent(
+    list(selected_vegID(), selected_huc12(), input$hotspot_map_zoom),
+    {
+      req(selected_vegID(), selected_huc12())
+      # Hide extent if zoomed out
+      if (is.null(input$hotspot_map_zoom) ||
+          input$hotspot_map_zoom < 12) {
+        leafletProxy("hotspot_map") %>%
+          clearGroup("SelectedExtent")
+        return()
+      }
+      extent <- get_extent(selected_vegID(), selected_huc12())
+      req(nrow(extent) > 0)
+      leafletProxy("hotspot_map") %>%
+        clearGroup("SelectedExtent") %>%
+        addPolygons(
+          data = extent,
+          group = "SelectedExtent",
+          color = "#3182BD",
+          weight = 2,
+          opacity = 1,
+          fillColor = "#9ECAE1",
+          fillOpacity = 0.5
+        )
+    }
+  )
   #create selected species detail table
   habitat_name <- reactive({
     req(selected_vegID(), selected_huc12())
@@ -563,6 +643,19 @@ server <- function(input, output, session) {
       pull(Habitat_Name) %>%
       unique() %>%
       first()
+  })
+  selected_flora <- reactive({
+    req(selected_vegID())
+    flora %>%
+      filter(Veg_ID == selected_vegID()) %>%
+      select(
+        SGCN_Communities,
+        SGCN_Species,
+        FloristicIndex,
+        Associations,
+        Species
+      ) %>%
+      distinct()
   })
   output$selected_location_summary <- renderUI({
     req(selected_vegID(), selected_huc12())
@@ -591,15 +684,35 @@ server <- function(input, output, session) {
         Veg_ID == veg,
         Species %in% selected_sp
       ) %>%
-      select(Veg_ID, HUC12, Species, EMSRank, HUCRank) %>% 
+      select(Veg_ID, HUC12, Species, EMSRank, HUCRank, SpTEI) %>% 
       left_join(species_lookup %>% select(Species, Common_Name), by = "Species") %>%
       left_join(COA_EMS %>% select(Veg_ID, HUC12, Habitat_Name), by = c("Veg_ID", "HUC12")) %>%
-      select(Common_Name,EMSRank,HUCRank) %>%
+      select(Common_Name,EMSRank,HUCRank, SpTEI) %>%
       rename(`Habitat Score` = EMSRank, `Observation Score` = HUCRank) %>% 
       arrange(desc(`Habitat Score`))
-    DT::datatable(dat, options = list(pageLength = 20, deferRender = TRUE)) %>%
-      DT::formatStyle("Habitat Score",backgroundColor = DT::styleInterval(4, c("white", "lightyellow")))
+    DT::datatable(dat, rownames = FALSE, options = list(pageLength = 20, deferRender = TRUE))
   })
+  output$flora_table <- DT::renderDT({
+    dat <- selected_flora()
+    req(nrow(dat) > 0)
+    dat <- dat %>%
+      rename(
+        `Number of SGCN Communities` = SGCN_Communities,
+        `SGCN Community List` = Associations,
+        `Number of SGCN Species` = SGCN_Species,
+        `SGCN Species List` = Species,
+        `Floristic Index` = FloristicIndex
+      ) %>%
+      mutate(
+        `Number of SGCN Communities` = as.integer(round(`Number of SGCN Communities`)),
+        `Number of SGCN Species` = as.integer(round(`Number of SGCN Species`)),
+        `Floristic Index` = as.integer(round(`Floristic Index`))
+      ) %>% select(`Number of SGCN Communities`,`SGCN Community List`,`Number of SGCN Species`,`SGCN Species List`,`Floristic Index`)
+    DT::datatable(
+      dat, rownames = FALSE,
+      options = list(paging = FALSE, searching = FALSE, info = FALSE)
+    ) %>% DT::formatStyle("SGCN Species List",`font-style` = "italic")
+  }) 
   #create species observation table - EMSRank 3+
   output$obs_table <- renderTable({
     huc <- selected_huc12()
@@ -636,12 +749,11 @@ server <- function(input, output, session) {
       selected <- assessment_species()
       req(selected)
       if (map_score_selected() %in%
-          c("Normalized_SpTEI",
-            "Normalized_Habitat_Score",
-            "Normalized_Observation_Score",
-            "Species_coverage")) {
-        updateSliderInput(session, "threshold", min = 0, max = 1, value = 0, step = 0.05)
-      } else if (map_score_selected() == "Species_count") {
+          c("SpTEI_Total",
+            "Suitable_Habitat",
+            "Observation_Count")) {
+        updateSliderInput(session, "threshold", min = 0, max = 10, value = 0, step = 1)
+      } else if (map_score_selected() == "SpTEI_Total") {
         updateSliderInput(session, "threshold", min = 0, max = length(selected), value = 0, step = 1)
       } else { updateSliderInput(session, "threshold", min = 0, max = length(selected) * 15, value = 0, step = 1)}
     },
@@ -687,21 +799,15 @@ server <- function(input, output, session) {
     proxy <- leafletProxy("hotspot_map", data = map_data)
     proxy %>% clearMarkers() %>% clearControls()
     # legend color logic
-    if (selected_metric %in% c(
-      "Normalized_SpTEI",
-      "Normalized_Habitat_Score",
-      "Normalized_Observation_Score",
-      "Species_coverage"
-    )) {
-      color_domain <- c(0, 1)
-    } else if (selected_metric == "Species_count") {
-      color_domain <- c(0, length(assessment_species()))
-    } else if (selected_metric == "Overall_Habitat_Score") {
+    if (selected_metric == "SpTEI_Total") {
+      color_domain <- c(0,max(full_scores, na.rm = TRUE))
+    } else if (selected_metric == "Suitable_Habitat") {
       color_domain <- range(full_scores, na.rm = TRUE)
-    } else if (selected_metric == "Overall_Observation_Score") {
+    } else if (selected_metric == "Observation_Count") {
+      color_domain <- range(full_scores, na.rm = TRUE)
+    } else if (selected_metric == "Species_count") {
       color_domain <- range(full_scores, na.rm = TRUE)
     } else {
-      # Fallback: use actual data range
       color_domain <- range(full_scores, na.rm = TRUE)
     }
     pal <- colorNumeric("YlGnBu", domain = color_domain, reverse = FALSE)
@@ -714,20 +820,30 @@ server <- function(input, output, session) {
       <b>HUC12:</b> %s<br>
       <b>Total Acres:</b> %s<br>
       <b>County(ies):</b> %s<hr>
-      <b>Overall Score:</b> %.3f<br>
-      <b>Habitat Score:</b> %.3f<br>
-      <b>Observation Score:</b> %.3f<br>
-      <b>Selected Species in Range:</b> %s / %s",
+      <b>Faunal Metrics</b><br>
+      <b>Species in Range:</b> %s / %s species<br>
+      <b>Suitable Habitat:</b> %s / %s species<br>
+      <b>Quality Observations:</b> %s / %s species<br>
+      <b>SpTEI Total:</b> %.0f<hr>
+      <b>Floristic Metrics</b><br>
+      <b>SGCN Communities:</b> %s<br>
+      <b>SGCN Species:</b> %s<br>
+      <b>Floristic Index:</b> %s",
       map_data$Veg_ID,
       map_data$Habitat_Name,
       map_data$HUC12,
       formatC(map_data$Acres, digits = 2, format = "f", big.mark = ","),
       map_data$County_List,
-      map_data$Normalized_SpTEI,
-      map_data$Normalized_Habitat_Score,
-      map_data$Normalized_Observation_Score,
       map_data$Species_count,
-      map_data$Species_total
+      map_data$Species_total,
+      map_data$Suitable_Habitat,
+      map_data$Species_total,
+      map_data$Observation_Count,
+      map_data$Species_total,
+      map_data$SpTEI_Total,
+      map_data$SGCN_Communities,
+      map_data$SGCN_Species,
+      map_data$FloristicIndex
     )
     proxy %>% addCircleMarkers(
       radius = marker_radius,
@@ -744,10 +860,9 @@ server <- function(input, output, session) {
       values = full_scores,
       title = switch(
         map_score_selected(),
-        "Normalized_Habitat_Score"     = "Habitat Score",
-        "Normalized_Observation_Score" = "Observation Score",
-        "Species_count" = "Species Count",
-        "Species_coverage" = "Species Coverage"))}
+        "Suitable_Habitat"     = "Habitat Score",
+        "Observation_Count" = "Observation Score",
+        "Species_count" = "Species Count"))}
   #only show HUC12 polys when zoomed in
   observe({zoom <- input$hotspot_map_zoom
     proxy <- leafletProxy("hotspot_map")
@@ -756,14 +871,14 @@ server <- function(input, output, session) {
   observeEvent(assessment_species(), {
     req(assessment_species())
     excluded_ids <- c("9630", "9620", "9601")
-    map_data <- hotspot_map_data() %>% filter(!is.na(Normalized_SpTEI)) %>% filter(!Veg_ID %in% excluded_ids)
+    map_data <- hotspot_map_data() %>% filter(!is.na(SpTEI_Total)) %>% filter(!Veg_ID %in% excluded_ids)
     max_acre <- max(map_data$Acres, na.rm = TRUE)
     updateSliderInput(session, "acreage_threshold", min = 0, max = max_acre, value = 0, step = 1)
     })
   observeEvent(assessment_species(), {
     update_hotspot_map()
     # AUTO ZOOM to selected assessment extent
-    map_data <- hotspot_map_data() %>% filter(!is.na(Normalized_SpTEI))
+    map_data <- hotspot_map_data() %>% filter(!is.na(SpTEI_Total))
     if (nrow(map_data) > 0) {
       coords <- sf::st_coordinates(map_data)
       lng_range <- range(coords[,1], na.rm = TRUE)
@@ -785,8 +900,27 @@ server <- function(input, output, session) {
     # Filter to selected species with EMSRank 4 or 5
     dat <- species_data %>%
       filter(Species %in% assessment_species(), EMSRank %in% c(4, 5)) %>%
-      distinct(Veg_ID, Species, EMSRank)   # important fix
-    # Veg_ID + Species duplicates removed
+      left_join(
+        huc_county_joined %>%
+          select(HUC12, County_List),
+        by = "HUC12"
+      )
+    # Apply county filter
+    if (!is.null(input$county_filter) &&
+        length(input$county_filter) > 0) {
+      dat <- dat %>%
+        filter(
+          purrr::map_lgl(
+            County_List,
+            ~ any(
+              unlist(strsplit(.x, ",\\s*")) %in%
+                input$county_filter
+            )
+          )
+        )
+    }
+    dat <- dat %>%
+      distinct(Veg_ID, Species, EMSRank)
     if (nrow(dat) == 0) {
       return(tibble(
         Veg_ID = character(0),
@@ -816,18 +950,15 @@ server <- function(input, output, session) {
   output$summary_table <-
     renderTable({
       req(length(assessment_species()) > 0)
-      scores <- hotspot_scores()
+      scores <- filtered_hotspot_data()
       # Identify all EMS columns
       EMS_cols <- grep("_EMS$", names(scores), value = TRUE)
       # Count locations with ANY EMSRank >= 3
-      locations_with_ems3plus <- sum(apply(scores[EMS_cols], 1, function(x) any(x >= 3, na.rm = TRUE)))
-      tibble(Metric = c("Number of Potential Habitat Points","Mean Hotspot Score", "Maximum Hotspot Score",
-          "Mean Species Coverage", "Maximum Species Count"),
-        Value = c(formatC(locations_with_ems3plus, format = "f", digits = 0, big.mark = ","),
-                  formatC(mean(scores$Normalized_SpTEI, na.rm = TRUE), format = "f", digits = 2),
-                  formatC(max(scores$Normalized_SpTEI, na.rm = TRUE), format = "f", digits = 2),
-                  formatC(mean(scores$Species_coverage, na.rm = TRUE), format = "f", digits = 2),
-                  formatC(max(scores$Species_count, na.rm = TRUE), format = "f", digits = 2)))})
+      locations_with_ems3plus <- scores %>%
+        filter(if_any(all_of(EMS_cols), ~ .x >= 3)) %>%
+        nrow()
+      tibble(Metric = c("Number of Potential Habitat Points"),
+        Value = c(formatC(locations_with_ems3plus, format = "f", digits = 0, big.mark = ",")))})
   # SELECTED SPECIES TABLE
   output$selected_species_table <-
     renderTable({

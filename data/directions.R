@@ -15,13 +15,9 @@ directions_ui <- function(id) {
        of Texas model that uses ranked Ecological Mapping Systems (EMS) on a 0 - 5 scale and ranked HUC12 polygons using ranked observation data. 
        The final values are the result of multiplication of the EMSRank and HUCRank on a 0 - 15 scale"),
     # ABOUT TOOL
-    h3("Why use this tool?"),
-    p("This tool allows the user to mix and match SGCN data and assess hotspot areas for the selected species. Metrics regarding SGCN habitats
-      and observations are calculated in the tool to provide a final pictures of areas or habitats that can be prioritized for conservation."
-    ),
     h2("How the tool works"),
-    p("The tool provides custom data for each Ecological Mapping System (EMS) type within the state. To reduce processing power for the app, each EMS type
-      in each HUC12 are represented in the tool by a single point. The tool assesses the data based for selected species and provides metrics. Clicking
+    p("The tool provides custom data for each Ecological Mapping System (EMS) type within the state. Once a point is selected, the general area of the habitat within the HUC12 is
+      depicted in blue. The tool assesses the data based for selected species and provides metrics. Clicking
       on any point on the map provides insight to the specific metrics for each EMS type within the HUC12. The tool also provides summary tables highlighting
       the top scoring habitat types for the selected species and the data is also available for export in .csv format that can join to the EMS data found in 
       the COA_EMS.gdb to view the data in detail in GIS software."),
@@ -29,12 +25,12 @@ directions_ui <- function(id) {
     h3("Calculated Metrics"),
     p("The metrics calculated in the tool include:"),
     tags$ul(
-      tags$li(strong("Overall Score:"), 
-              "Assesses the total SpTEI score for each species and provides an overall value for all selected species"),
+      tags$li(strong("SpTEI Total:"), 
+              "Assesses the total SpTEI score for each selected species. Maximum value for each species is 15."),
       tags$li(strong("Habitat Score:"), 
-              "Sums the individual habitat ranks for the selected species and habitat type and provides a normalized value of the overall habitat score on a 0 - 1 scale."),
+              "Identifes the number of selected species with an EMSRank of 3 or above for the selected habitat type."),
       tags$li(strong("Observation Score:"), 
-              "Sums the HUC12 occupancy scores for the selected species and provides a normalized observation value on a 0 - 1 scale."),
+              "Identifes the number of selected species with an quality observation score (HUCRank 2 or 3) for the selected HUC12."),
       tags$li(strong("Selected Species in Range:"), 
               "Counts the number of the selected species with potential to occur at the selected location regardless of habitat rank. Specific details on each of the selected species
               can be assessed in the Species Data at Selected Location table below the map."),
@@ -48,22 +44,17 @@ directions_ui <- function(id) {
       tags$li(strong("Minimum Score:"), 
               " Filters points by the selected map metric."),
       tags$li(strong("Minimum Acres:"), 
-              " Filters points by total acreage."),
+              " Filters points by total acreage. Adjust slider to see all habitats with higher/lower acreage than selection"),
       tags$li(strong("Filter by County:"), 
               " Filters points associated with the selected counties. Because each point is a representation of the habitat type within a HUC12, 
-              some points may overlap multiple counties and are reflected in the popup."),
+              some points may overlap multiple counties and are reflected in the popup."), 
       ),
     h3("Summary Tab"),
     p("The Summary tab contains multiple data summaries to help you understand broad patterns, including an assessment summary of overall metrics and 
       top ranked habitat types for the selected species."),
     p(strong("Assessment Summary:"), "Overall metrics for the selected species."),
     tags$ul(
-      tags$li("Number of Potential Habitat Points: Depicts the total number of points that are ranked 3 or above for any of the selected species."),
-      tags$li("Mean Hotspot Score: The mean total SpTEI score normalized on a 0 - 1 scale."),
-      tags$li("Maximum Hotspot Score: Summarizes the highest overall value possible for the selected species. If species have similar habitat rankings the number is higher and significant differences see a 
-              lower value."),
-      tags$li("Mean Species Coverage: Summarizes the mean value of selected species range overlap. The more range overlap the higher the mean."),
-      tags$li("Maximum Species Count: Summarizes the maximum number of selected species within a given point. If species do not overlap in range, the value will be 1.")),
+      tags$li("Number of Potential Habitat Points: Depicts the total number of points that are ranked 3 or above for any of the selected species.")),
     p(strong("Top Habitat Types for Selected Species:"), "Summarizes the highest potential quality habitats for the selected species and the respective associated species."),
     h3("Exporting Results"),
     p("Use the Download Results button on the left to export your full assessment, including all 
